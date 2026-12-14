@@ -48,19 +48,96 @@ public sealed class NodeResult : System.ComponentModel.INotifyPropertyChanged
     public int DelayMs { get; set; }
     /// <summary>延迟 error（连不上），跳过下载，显示"重测"按钮。</summary>
     public bool ErrorOnly { get; set; }
-    public Visibility RetestVisibility { get; set; } = Visibility.Collapsed;
+
+    // ===== 操作按钮状态 =====
+    /// <summary>使用按钮（检测成功时显示）。</summary>
     public Visibility UseVisibility { get; set; } = Visibility.Collapsed;
+    /// <summary>使用按钮右侧的下拉按钮（检测成功且未展开重测时显示）。</summary>
+    public Visibility DropdownVisibility { get; set; } = Visibility.Collapsed;
+    /// <summary>失败节点的主位重测按钮（直接显示，不显示使用/下拉）。</summary>
+    public Visibility FailedRetestVisibility { get; set; } = Visibility.Collapsed;
+    /// <summary>下拉展开后的重测按钮（占位在下拉按钮处）。</summary>
+    public Visibility ExpandedRetestVisibility { get; set; } = Visibility.Collapsed;
+    public string RetestButtonText { get; set; } = "重测";
+    public bool IsRetestEnabled { get; set; } = true;
+    /// <summary>是否已进入重测插队队列（同一节点只入队一次）。</summary>
+    public bool IsRetestQueued { get; private set; }
+
     public string UseButtonText { get; set; } = "使用";
     public bool IsUseEnabled { get; set; } = true;
     public bool IsCurrent { get; set; }
+
+    /// <summary>尚未检测：隐藏全部操作按钮。</summary>
+    public void ShowPending()
+    {
+        UseVisibility = Visibility.Collapsed;
+        DropdownVisibility = Visibility.Collapsed;
+        FailedRetestVisibility = Visibility.Collapsed;
+        ExpandedRetestVisibility = Visibility.Collapsed;
+        NotifyActions();
+    }
+
+    /// <summary>检测成功：显示「使用」+ 下拉按钮。</summary>
+    public void ShowSuccess(bool openRetestMenu = false)
+    {
+        Ok = true;
+        ErrorOnly = false;
+        UseVisibility = Visibility.Visible;
+        DropdownVisibility = openRetestMenu ? Visibility.Collapsed : Visibility.Visible;
+        FailedRetestVisibility = Visibility.Collapsed;
+        ExpandedRetestVisibility = openRetestMenu ? Visibility.Visible : Visibility.Collapsed;
+        NotifyActions();
+    }
+
+    /// <summary>检测失败：只显示「重测」，不显示使用与下拉。</summary>
+    public void ShowFailed()
+    {
+        Ok = false;
+        ErrorOnly = true;
+        UseVisibility = Visibility.Collapsed;
+        DropdownVisibility = Visibility.Collapsed;
+        FailedRetestVisibility = Visibility.Visible;
+        ExpandedRetestVisibility = Visibility.Collapsed;
+        NotifyActions();
+    }
+
+    /// <summary>点击下拉按钮：在使用旁的「▼」与「重测」之间切换。</summary>
+    public void ToggleRetestMenu()
+    {
+        if (UseVisibility != Visibility.Visible) return;
+        bool open = ExpandedRetestVisibility != Visibility.Visible;
+        DropdownVisibility = open ? Visibility.Collapsed : Visibility.Visible;
+        ExpandedRetestVisibility = open ? Visibility.Visible : Visibility.Collapsed;
+        NotifyActions();
+    }
+
+    /// <summary>标记/取消重测排队状态，仅改按钮文字与可用性，不改变当前按钮可见性组合。</summary>
+    public void SetRetestQueued(bool queued)
+    {
+        IsRetestQueued = queued;
+        RetestButtonText = queued ? "已排队" : "重测";
+        IsRetestEnabled = !queued;
+        NotifyActions();
+    }
+
+    private void NotifyActions()
+    {
+        foreach (var p in new[] { "UseVisibility", "DropdownVisibility", "FailedRetestVisibility",
+                                  "ExpandedRetestVisibility", "RetestButtonText",
+                                  "IsRetestEnabled", "IsRetestQueued", "RetestVisibility" })
+            Raise(p);
+    }
 
     public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
     private void Raise(string n) => PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(n));
     public void NotifyAll()
     {
         foreach (var p in new[] { "RankText", "DelayText", "SpeedText", "StatusText",
-                                  "StatusBg", "StatusFg", "SelectionBar", "RetestVisibility",
-                                  "UseVisibility", "UseButtonText", "IsUseEnabled", "IsCurrent" })
+                                  "StatusBg", "StatusFg", "SelectionBar",
+                                  "UseVisibility", "DropdownVisibility",
+                                  "FailedRetestVisibility", "ExpandedRetestVisibility",
+                                  "RetestButtonText", "IsRetestEnabled", "IsRetestQueued",
+                                  "UseButtonText", "IsUseEnabled", "IsCurrent" })
             Raise(p);
     }
 

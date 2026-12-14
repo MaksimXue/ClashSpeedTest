@@ -37,6 +37,16 @@ public partial class MainWindow : Window
     private DateTimeOffset? _testStartedAt;
     private DateTimeOffset? _testFinishedAt;
 
+    // ===== 重测插队队列 =====
+    /// <summary>等待插队重测的节点（FIFO，按点击顺序）。</summary>
+    private readonly Queue<NodeResult> _retestQueue = new();
+    /// <summary>已在队列中的节点名，用于去重（同一节点只插队一次）。</summary>
+    private readonly HashSet<string> _queuedRetestNames = new(StringComparer.Ordinal);
+    private readonly object _retestLock = new();
+    private bool _retestProcessing;
+    /// <summary>测速闸门：批量测速与重测共用，保证同一时刻只测一个节点。</summary>
+    private readonly SemaphoreSlim _testGate = new(1, 1);
+
     public MainWindow()
     {
         InitializeComponent();
@@ -285,12 +295,16 @@ public partial class MainWindow : Window
             return;
         }
 
+        // 新一轮批量测速：清掉之前排队的重测
+        ClearRetestQueue();
+
         // 重置状态
         foreach (var r in _results)
         {
             r.DelayText = "—"; r.SpeedText = "—"; r.Mbs = 0; r.Ok = false; r.DelayMs = 0;
-            r.ErrorOnly = false; r.RetestVisibility = Visibility.Collapsed;
-            r.UseVisibility = Visibility.Collapsed;
+            r.ErrorOnly = false;
+            r.SetRetestQueued(false);
+            r.ShowPending();
             SetState(r, "等待", "#EAEEF2", "#656D76");
         }
         RebindGrid();
@@ -333,8 +347,7 @@ public partial class MainWindow : Window
                     row.DelayText = d > 0 ? $"{d} ms" : "error";
                     if (d <= 0)
                     {
-                        row.ErrorOnly = true;
-                        row.RetestVisibility = Visibility.Visible;
+                        row.ShowFailed();   // 延迟失败：立即显示重测按钮
                         SetState(row, "error", "#FFEBE9", "#CF222E");
                     }
                 }
@@ -355,9 +368,12 @@ public partial class MainWindow : Window
             {
                 Dispatcher.Invoke(() =>
                 {
-                    // 延迟模式没有下载测速，"可用"节点统一标记为已检测
+                    // 延迟模式没有下载测速，"可用"节点统一标记为已检测并立即显示使用按钮
                     foreach (var row in toTest.Where(r => r.DelayMs > 0))
+                    {
+                        row.ShowSuccess();
                         SetState(row, "已检测", "#DAFBE1", "#1A7F37");
+                    }
 
                     int usable = toTest.Count(r => r.DelayMs > 0);
                     Progress.Maximum = Math.Max(1, total);
@@ -391,46 +407,64 @@ public partial class MainWindow : Window
                 foreach (var row in alive)
                 {
                     if (ct.IsCancellationRequested) break;
-                    var node = new ProxyInfo { Name = row.Name, Type = row.Type };
-                    Dispatcher.Invoke(() =>
+
+                    // 若有排队的重测：当前节点测完后先让重测插队执行
+                    await WaitForRetestQueueAsync(ct);
+
+                    await _testGate.WaitAsync(ct);
+                    try
                     {
-                        SetState(row, "测速中", "#DDEBF6", "#0969DA");
-                        LstNodes.ScrollIntoView(row);
-                        TxtSideCurrent.Text = row.Name;
-                        TxtFooter.Text = $"正在下载测速：{row.Name}";
-                    });
-                    var result = await _service.TestDownloadOnlyAsync(node, row.DelayMs, opts, ct);
-                    Dispatcher.Invoke(() =>
+                        if (ct.IsCancellationRequested) break;
+                        var node = new ProxyInfo { Name = row.Name, Type = row.Type };
+                        Dispatcher.Invoke(() =>
+                        {
+                            SetState(row, "测速中", "#DDEBF6", "#0969DA");
+                            LstNodes.ScrollIntoView(row);
+                            TxtSideCurrent.Text = row.Name;
+                            TxtFooter.Text = $"正在下载测速：{row.Name}";
+                        });
+
+                        var result = await _service.TestDownloadOnlyAsync(node, row.DelayMs, opts, ct);
+
+                        Dispatcher.Invoke(() =>
+                        {
+                            row.DelayText = result.DelayText;
+                            row.SpeedText = result.SpeedText;
+                            row.Mbs = result.Mbs;
+
+                            // 每测完一个立即按结果切换按钮，用户可提前使用已完成的节点
+                            if (result.Ok)
+                            {
+                                row.ShowSuccess();
+                                SetState(row, "完成", "#DAFBE1", "#1A7F37");
+                            }
+                            else
+                            {
+                                row.ShowFailed();
+                                SetState(row, result.StatusText, "#FFEBE9", "#CF222E");
+                            }
+
+                            done++;
+                            Progress.Value = done;
+                            TxtProgress.Text = $"阶段2/2：下载测速 {done}/{alive.Count}";
+                            UpdateCounts(done, alive.Count);
+                        });
+                    }
+                    finally
                     {
-                        row.DelayText = result.DelayText;
-                        row.SpeedText = result.SpeedText;
-                        row.Ok = result.Ok;
-                        row.Mbs = result.Mbs;
-                        if (result.Ok)
-                            SetState(row, "完成", "#DAFBE1", "#1A7F37");
-                        else
-                            SetState(row, result.StatusText, "#FFEBE9", "#CF222E");
-                        done++;
-                        Progress.Value = done;
-                        TxtProgress.Text = $"阶段2/2：下载测速 {done}/{alive.Count}";
-                        UpdateCounts(done, alive.Count);
-                    });
+                        _testGate.Release();
+                    }
                 }
             }, ct);
 
-            // ===== 汇总：按下载速度排序 =====
+            // ===== 汇总：等插队的重测跑完后，按下载速度排序 =====
+            await WaitForRetestQueueAsync(CancellationToken.None);
             Dispatcher.Invoke(() =>
             {
                 var ok = _results.Where(r => r.Ok && r.Mbs > 0)
                     .OrderByDescending(r => r.Mbs).ToList();
                 var rest = _results.Where(r => !ok.Contains(r)).ToList();
                 var all = ok.Concat(rest).ToList();
-                foreach (var r in ok)
-                {
-                    r.UseVisibility = Visibility.Visible;
-                    r.RetestVisibility = Visibility.Collapsed;
-                    r.NotifyAll();
-                }
                 ReplaceResults(all, updateRanks: true);
                 RebindGrid();
                 SetRecoBox();
@@ -470,78 +504,170 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>手动重测单个 error 节点（完整流程：切换+延迟+下载）。</summary>
-    private async void OnRetest(object sender, RoutedEventArgs e)
+    /// <summary>点击使用按钮右侧的下拉箭头：切换显示该节点的重测按钮。</summary>
+    private void OnRetestMenu(object sender, RoutedEventArgs e)
     {
-        if (_mihomo == null || _service == null) return;
-        if (sender is not Button btn || btn.Tag is not string name) return;
-        if (!BtnStart.IsEnabled)
+        if (sender is Button { Tag: string name })
         {
-            TxtFooter.Text = "测速进行中，请先停止再重测。";
-            return;
+            var row = _results.FirstOrDefault(r => r.Name == name);
+            row?.ToggleRetestMenu();
         }
-        if (string.IsNullOrEmpty(_group)) return;
+    }
 
+    /// <summary>点击重测：加入插队队列（FIFO 按点击顺序，同一节点只入队一次）。</summary>
+    private void OnRetest(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button btn || btn.Tag is not string name) return;
         var row = _results.FirstOrDefault(r => r.Name == name);
         if (row == null) return;
 
-        var opts = CurrentOptions();
-        _service = new NodeSpeedTestService(_mihomo, _group, _proxyUrl);
-        BtnStart.IsEnabled = false;
-        BtnRescan.IsEnabled = false;
-        row.RetestVisibility = Visibility.Collapsed;
-        SetState(row, "测速中", "#DDEBF6", "#0969DA");
-        TxtFooter.Text = $"正在重测：{name}";
-
-        string nodeBeforeRetest = "";
-        try
+        bool added;
+        int position;
+        lock (_retestLock)
         {
-            var state = await _mihomo.GetStateAsync();
-            nodeBeforeRetest = state.Proxies.TryGetValue(_group, out var group) ? group.Now : "";
-        }
-        catch { }
-
-        try
-        {
-            var node = new ProxyInfo { Name = name, Type = row.Type };
-            var result = await _service.TestAsync(node, opts, CancellationToken.None);
-            row.DelayText = result.DelayText;
-            row.SpeedText = result.SpeedText;
-            row.Ok = result.Ok;
-            row.Mbs = result.Mbs;
-            row.DelayMs = result.DelayMs;
-            row.ErrorOnly = !result.Ok;
-            row.RetestVisibility = !result.Ok ? Visibility.Visible : Visibility.Collapsed;
-            row.UseVisibility = result.Ok ? Visibility.Visible : Visibility.Collapsed;
-            if (result.Ok)
-                SetState(row, "完成", "#DAFBE1", "#1A7F37");
-            else
-                SetState(row, result.StatusText, "#FFEBE9", "#CF222E");
-
-            // 单节点重测也写回缓存（结束时间取本次重测时间）
-            _testFinishedAt = DateTimeOffset.Now;
-            _testStartedAt ??= _testFinishedAt;
-            UpdateTimeLabels();
-            SaveResults();
-
-            TxtFooter.Text = $"重测完成：{name} → {result.SpeedText}";
-        }
-        catch (Exception ex)
-        {
-            row.RetestVisibility = Visibility.Visible;
-            row.UseVisibility = Visibility.Collapsed;
-            SetState(row, "重测失败", "#FFEBE9", "#CF222E");
-            TxtFooter.Text = $"重测失败：{ex.Message}";
-        }
-        finally
-        {
-            if (!string.IsNullOrEmpty(nodeBeforeRetest))
+            added = _queuedRetestNames.Add(name);
+            if (added)
             {
-                try { await _mihomo.SelectProxyAsync(_group, nodeBeforeRetest); }
-                catch { TxtFooter.Text += " · 恢复原节点失败"; }
+                _retestQueue.Enqueue(row);
+                position = _retestQueue.Count;
             }
-            BtnStart.IsEnabled = true;
-            BtnRescan.IsEnabled = true;
+            else position = 0;
+        }
+
+        if (!added)
+        {
+            TxtFooter.Text = $"「{name}」已在重测队列中，不会重复插队。";
+            return;
+        }
+
+        row.SetRetestQueued(true);
+        TxtFooter.Text = $"「{name}」已加入重测队列（第 {position} 位），当前节点测完后执行。";
+
+        if (!_retestProcessing)
+        {
+            _retestProcessing = true;
+            var opts = CurrentOptions();
+            _ = Task.Run(() => ProcessRetestQueueAsync(opts));
+        }
+    }
+
+    private bool HasQueuedRetest()
+    {
+        lock (_retestLock) return _retestQueue.Count > 0 || _retestProcessing;
+    }
+
+    /// <summary>等待所有插队的重测跑完（批量测速在测下一个节点前调用）。</summary>
+    private async Task WaitForRetestQueueAsync(CancellationToken ct)
+    {
+        while (HasQueuedRetest())
+        {
+            ct.ThrowIfCancellationRequested();
+            await Task.Delay(80, ct);
+        }
+    }
+
+    /// <summary>清空重测队列（开始新一轮批量测速时）。</summary>
+    private void ClearRetestQueue()
+    {
+        List<NodeResult> pending;
+        lock (_retestLock)
+        {
+            pending = _retestQueue.ToList();
+            _retestQueue.Clear();
+            _queuedRetestNames.Clear();
+        }
+        foreach (var r in pending) r.SetRetestQueued(false);
+    }
+
+    /// <summary>按入队顺序逐个重测；与批量测速共用闸门，当前节点测完后才轮到。</summary>
+    private async Task ProcessRetestQueueAsync(TestOptions opts)
+    {
+        while (true)
+        {
+            NodeResult? row;
+            lock (_retestLock)
+            {
+                if (_retestQueue.Count == 0)
+                {
+                    _retestProcessing = false;
+                    return;
+                }
+                row = _retestQueue.Dequeue();
+                _queuedRetestNames.Remove(row.Name);
+            }
+
+            await _testGate.WaitAsync();
+            try
+            {
+                if (_mihomo == null || _service == null) continue;
+
+                await Dispatcher.InvokeAsync(() =>
+                {
+                    SetState(row, "测速中", "#DDEBF6", "#0969DA");
+                    LstNodes.ScrollIntoView(row);
+                    TxtSideCurrent.Text = row.Name;
+                    TxtFooter.Text = $"插队重测：{row.Name}";
+                });
+
+                string nodeBefore = "";
+                try
+                {
+                    var state = await _mihomo.GetStateAsync();
+                    nodeBefore = state.Proxies.TryGetValue(_group, out var g) ? g.Now : "";
+                }
+                catch { }
+
+                try
+                {
+                    var node = new ProxyInfo { Name = row.Name, Type = row.Type };
+                    var result = await _service.TestAsync(node, opts, CancellationToken.None);
+
+                    await Dispatcher.InvokeAsync(() =>
+                    {
+                        row.DelayText = result.DelayText;
+                        row.SpeedText = result.SpeedText;
+                        row.DelayMs = result.DelayMs;
+                        row.Mbs = result.Mbs;
+                        if (result.Ok)
+                        {
+                            row.ShowSuccess();
+                            SetState(row, "完成", "#DAFBE1", "#1A7F37");
+                        }
+                        else
+                        {
+                            row.ShowFailed();
+                            SetState(row, result.StatusText, "#FFEBE9", "#CF222E");
+                        }
+                        row.SetRetestQueued(false);
+
+                        _testFinishedAt = DateTimeOffset.Now;
+                        _testStartedAt ??= _testFinishedAt;
+                        UpdateTimeLabels();
+                        SaveResults();
+                        TxtFooter.Text = $"重测完成：{row.Name} → {row.SpeedText}";
+                    });
+                }
+                catch (Exception ex)
+                {
+                    await Dispatcher.InvokeAsync(() =>
+                    {
+                        row.ShowFailed();
+                        SetState(row, "重测失败", "#FFEBE9", "#CF222E");
+                        row.SetRetestQueued(false);
+                        TxtFooter.Text = $"重测失败：{row.Name} - {ex.Message}";
+                    });
+                }
+
+                if (!string.IsNullOrEmpty(nodeBefore))
+                {
+                    try { await _mihomo.SelectProxyAsync(_group, nodeBefore); }
+                    catch { }
+                }
+            }
+            finally
+            {
+                _testGate.Release();
+            }
         }
     }
 
@@ -594,11 +720,9 @@ public partial class MainWindow : Window
     private async Task SwitchToNodeAsync(string name)
     {
         if (_mihomo == null || string.IsNullOrEmpty(_group)) return;
-        if (!BtnStart.IsEnabled)
-        {
-            TxtFooter.Text = "测速进行中，完成或停止后才能切换节点。";
-            return;
-        }
+
+        // 批量测速期间也允许提前使用已测完的节点（后续被测节点会再次切换，属预期行为）
+        bool testing = !BtnStart.IsEnabled;
 
         SetUseButtonsEnabled(false);
         BtnUseBest.IsEnabled = false;
@@ -619,7 +743,9 @@ public partial class MainWindow : Window
                 row.IsUseEnabled = !row.IsCurrent;
                 row.NotifyAll();
             }
-            TxtFooter.Text = $"已切换到：{name}";
+            TxtFooter.Text = testing
+                ? $"已切换到：{name}（测速进行中，后续节点测速会再次切换）"
+                : $"已切换到：{name}";
         }
         catch (Exception ex)
         {
@@ -793,8 +919,10 @@ public partial class MainWindow : Window
             row.ErrorOnly = c.ErrorOnly;
             row.IsSelected = c.IsSelected;
             row.RefreshSelectionBar();
-            row.RetestVisibility = c.ErrorOnly ? Visibility.Visible : Visibility.Collapsed;
-            row.UseVisibility = c.Ok ? Visibility.Visible : Visibility.Collapsed;
+
+            // 成功的（含只测延迟可用）显示使用+下拉，失败的显示重测
+            if (c.Ok || (!c.ErrorOnly && c.DelayMs > 0)) row.ShowSuccess();
+            else row.ShowFailed();
 
             if (c.Ok) SetState(row, "完成", "#DAFBE1", "#1A7F37");
             else if (c.ErrorOnly) SetState(row, "error", "#FFEBE9", "#CF222E");

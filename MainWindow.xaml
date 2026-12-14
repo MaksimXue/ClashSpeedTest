@@ -124,6 +124,34 @@
             <Setter Property="HorizontalAlignment" Value="Center"/>
         </Style>
 
+        <!-- 节点行内小按钮（使用 / 重测 / 下拉） -->
+        <Style x:Key="RowBtn" TargetType="Button">
+            <Setter Property="Height" Value="26"/>
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" CornerRadius="4" Background="{TemplateBinding Background}"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.85"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.55"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <!-- 右侧信息块 -->
         <Style x:Key="InfoBlock" TargetType="Border">
             <Setter Property="Background" Value="#F6F8FA"/>
@@ -291,7 +319,7 @@
                                                 <ColumnDefinition Width="88"/>
                                                 <ColumnDefinition Width="150"/>
                                                 <ColumnDefinition Width="100"/>
-                                                <ColumnDefinition Width="72"/>
+                                                <ColumnDefinition Width="110"/>
                                             </Grid.ColumnDefinitions>
 
                                             <!-- 左侧色条：绿色=要检测，灰色=不检测 -->
@@ -334,55 +362,49 @@
                                                            ToolTip="{Binding StatusText}"/>
                                             </Border>
 
-                                            <!-- 重测按钮（仅 error 节点显示） -->
-                                            <Button Grid.Column="6" Content="重测" Height="26" Padding="8,0"
-                                                    Background="#FFF8C5" Foreground="#9A6700" BorderThickness="0"
-                                                    FontSize="11" FontWeight="SemiBold" Cursor="Hand"
-                                                    Visibility="{Binding RetestVisibility}"
-                                                    Tag="{Binding Name}"
-                                                    Click="OnRetest"
-                                                    HorizontalAlignment="Center" VerticalAlignment="Center">
-                                                <Button.Template>
-                                                    <ControlTemplate TargetType="Button">
-                                                        <Border x:Name="Bd" CornerRadius="4" Background="{TemplateBinding Background}"
-                                                                Padding="{TemplateBinding Padding}">
-                                                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                                        </Border>
-                                                        <ControlTemplate.Triggers>
-                                                            <Trigger Property="IsMouseOver" Value="True">
-                                                                <Setter TargetName="Bd" Property="Background" Value="#FBE6A6"/>
-                                                            </Trigger>
-                                                        </ControlTemplate.Triggers>
-                                                    </ControlTemplate>
-                                                </Button.Template>
-                                            </Button>
+                                            <!-- 操作区：成功=使用+下拉；失败=重测；下拉展开=使用+重测 -->
+                                            <Grid Grid.Column="6" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="4"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
 
-                                            <!-- 使用按钮（测速成功后显示） -->
-                                            <Button Grid.Column="6" Content="{Binding UseButtonText}" Height="26" Padding="8,0"
-                                                    Background="#1F883D" Foreground="White" BorderThickness="0"
-                                                    FontSize="11" FontWeight="SemiBold" Cursor="Hand"
-                                                    Visibility="{Binding UseVisibility}"
-                                                    IsEnabled="{Binding IsUseEnabled}"
-                                                    Tag="{Binding Name}"
-                                                    Click="OnUseNode"
-                                                    HorizontalAlignment="Center" VerticalAlignment="Center">
-                                                <Button.Template>
-                                                    <ControlTemplate TargetType="Button">
-                                                        <Border x:Name="Bd" CornerRadius="4" Background="{TemplateBinding Background}"
-                                                                Padding="{TemplateBinding Padding}">
-                                                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                                        </Border>
-                                                        <ControlTemplate.Triggers>
-                                                            <Trigger Property="IsMouseOver" Value="True">
-                                                                <Setter TargetName="Bd" Property="Background" Value="#1A7F37"/>
-                                                            </Trigger>
-                                                            <Trigger Property="IsEnabled" Value="False">
-                                                                <Setter Property="Opacity" Value="0.65"/>
-                                                            </Trigger>
-                                                        </ControlTemplate.Triggers>
-                                                    </ControlTemplate>
-                                                </Button.Template>
-                                            </Button>
+                                                <!-- 使用（成功） -->
+                                                <Button Grid.Column="0" Style="{StaticResource RowBtn}"
+                                                        Content="{Binding UseButtonText}" Padding="8,0"
+                                                        Background="#1F883D" Foreground="White"
+                                                        Visibility="{Binding UseVisibility}"
+                                                        IsEnabled="{Binding IsUseEnabled}"
+                                                        Tag="{Binding Name}" Click="OnUseNode"
+                                                        ToolTip="切换到此节点"/>
+
+                                                <!-- 重测（失败节点的主按钮） -->
+                                                <Button Grid.Column="0" Style="{StaticResource RowBtn}"
+                                                        Content="{Binding RetestButtonText}" Padding="6,0"
+                                                        Background="#FFF8C5" Foreground="#9A6700"
+                                                        Visibility="{Binding FailedRetestVisibility}"
+                                                        IsEnabled="{Binding IsRetestEnabled}"
+                                                        Tag="{Binding Name}" Click="OnRetest"
+                                                        ToolTip="重新检测该节点的延迟和速度"/>
+
+                                                <!-- 下拉箭头（成功节点，未展开） -->
+                                                <Button Grid.Column="2" Style="{StaticResource RowBtn}"
+                                                        Content="▾" Width="26" Padding="0"
+                                                        Background="#EAEEF2" Foreground="#656D76"
+                                                        Visibility="{Binding DropdownVisibility}"
+                                                        Tag="{Binding Name}" Click="OnRetestMenu"
+                                                        ToolTip="更多操作"/>
+
+                                                <!-- 重测（下拉展开后，占位在箭头处） -->
+                                                <Button Grid.Column="2" Style="{StaticResource RowBtn}"
+                                                        Content="{Binding RetestButtonText}" Padding="6,0"
+                                                        Background="#FFF8C5" Foreground="#9A6700"
+                                                        Visibility="{Binding ExpandedRetestVisibility}"
+                                                        IsEnabled="{Binding IsRetestEnabled}"
+                                                        Tag="{Binding Name}" Click="OnRetest"
+                                                        ToolTip="重新检测该节点的延迟和速度"/>
+                                            </Grid>
                                         </Grid>
                                     </DataTemplate>
                                 </ListView.ItemTemplate>

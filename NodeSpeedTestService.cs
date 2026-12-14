@@ -53,7 +53,7 @@ public sealed class NodeSpeedTestService
                 r.SpeedText = "-";
                 r.StatusText = r.Ok ? "完成" : "error";
                 r.ErrorOnly = !r.Ok;
-                r.RetestVisibility = r.ErrorOnly ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+                // 按钮状态由 MainWindow 在结果回填时按 Ok/ErrorOnly 统一设置
                 return r;
             }
 
@@ -113,8 +113,8 @@ public sealed class NodeSpeedTestService
             r.SpeedText = "-";
             r.StatusText = $"失败 {err}";
         }
-        r.ErrorOnly = false;
-        r.RetestVisibility = System.Windows.Visibility.Collapsed;
+        r.ErrorOnly = !r.Ok;
+        // 按钮状态由 MainWindow 在结果回填时统一设置
     }
 
     private async Task<(double mbs, double mbps, string err)> DownloadSpeedAsync(
@@ -128,10 +128,12 @@ public sealed class NodeSpeedTestService
             await using var stream = await resp.Content.ReadAsStreamAsync(ct);
             var buf = new byte[256 * 1024];
 
-            // 热身：读到 1MB 或 15 秒，不计速
+            // 热身：读到 1MB 即止，但最多 3 秒（不超过设定的测速秒数）
+            // 原先固定上限 15 秒不受"测速秒数"控制，慢节点会白等很久
             long warm = 0;
+            double warmLimit = Math.Min(3, Math.Max(1, maxSeconds));
             var t0 = DateTime.UtcNow;
-            while (warm < 1024 * 1024 && (DateTime.UtcNow - t0).TotalSeconds < 15)
+            while (warm < 1024 * 1024 && (DateTime.UtcNow - t0).TotalSeconds < warmLimit)
             {
                 int n = await stream.ReadAsync(buf, ct);
                 if (n == 0) break;

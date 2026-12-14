@@ -536,10 +536,12 @@ public partial class MainWindow : Window
 
         if (!added)
         {
+            row.CloseRetestMenu();
             TxtFooter.Text = $"「{name}」已在重测队列中，不会重复插队。";
             return;
         }
 
+        row.CloseRetestMenu();
         row.SetRetestQueued(true);
         TxtFooter.Text = $"「{name}」已加入重测队列（第 {position} 位），当前节点测完后执行。";
 

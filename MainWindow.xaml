@@ -362,7 +362,7 @@
                                                            ToolTip="{Binding StatusText}"/>
                                             </Border>
 
-                                            <!-- 操作区：成功=使用+下拉；失败=重测；下拉展开=使用+重测 -->
+                                            <!-- 操作区：成功=使用+下拉菜单；失败=重测 -->
                                             <Grid Grid.Column="6" HorizontalAlignment="Center" VerticalAlignment="Center">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="Auto"/>
@@ -388,22 +388,40 @@
                                                         Tag="{Binding Name}" Click="OnRetest"
                                                         ToolTip="重新检测该节点的延迟和速度"/>
 
-                                                <!-- 下拉箭头（成功节点，未展开） -->
-                                                <Button Grid.Column="2" Style="{StaticResource RowBtn}"
+                                                <!-- 下拉箭头：点击弹出菜单 -->
+                                                <Button x:Name="BtnMenu" Grid.Column="2" Style="{StaticResource RowBtn}"
                                                         Content="▾" Width="26" Padding="0"
                                                         Background="#EAEEF2" Foreground="#656D76"
                                                         Visibility="{Binding DropdownVisibility}"
                                                         Tag="{Binding Name}" Click="OnRetestMenu"
                                                         ToolTip="更多操作"/>
 
-                                                <!-- 重测（下拉展开后，占位在箭头处） -->
-                                                <Button Grid.Column="2" Style="{StaticResource RowBtn}"
-                                                        Content="{Binding RetestButtonText}" Padding="6,0"
-                                                        Background="#FFF8C5" Foreground="#9A6700"
-                                                        Visibility="{Binding ExpandedRetestVisibility}"
-                                                        IsEnabled="{Binding IsRetestEnabled}"
-                                                        Tag="{Binding Name}" Click="OnRetest"
-                                                        ToolTip="重新检测该节点的延迟和速度"/>
+                                                <!-- 弹出的下拉菜单 -->
+                                                <Popup x:Name="RetestMenu" Grid.Column="2"
+                                                       Placement="Bottom"
+                                                       PlacementTarget="{Binding ElementName=BtnMenu}"
+                                                       HorizontalOffset="-42" VerticalOffset="2"
+                                                       IsOpen="{Binding IsRetestMenuOpen, Mode=TwoWay}"
+                                                       StaysOpen="False"
+                                                       AllowsTransparency="True"
+                                                       DataContext="{Binding}">
+                                                    <Border Background="White" BorderBrush="#D0D7DE"
+                                                            BorderThickness="1" CornerRadius="6" Padding="3">
+                                                        <Border.Effect>
+                                                            <DropShadowEffect BlurRadius="10" ShadowDepth="2"
+                                                                              Direction="270" Opacity="0.16" Color="#1F2328"/>
+                                                        </Border.Effect>
+                                                        <Button Style="{StaticResource RowBtn}"
+                                                                Content="{Binding RetestButtonText}"
+                                                                Height="30" Padding="12,0" BorderThickness="0"
+                                                                Background="Transparent" Foreground="#1F2328"
+                                                                HorizontalContentAlignment="Left"
+                                                                IsEnabled="{Binding IsRetestEnabled}"
+                                                                Tag="{Binding Name}"
+                                                                Click="OnRetest"
+                                                                ToolTip="重新检测该节点的延迟和速度"/>
+                                                    </Border>
+                                                </Popup>
                                             </Grid>
                                         </Grid>
                                     </DataTemplate>

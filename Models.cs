@@ -56,8 +56,8 @@ public sealed class NodeResult : System.ComponentModel.INotifyPropertyChanged
     public Visibility DropdownVisibility { get; set; } = Visibility.Collapsed;
     /// <summary>失败节点的主位重测按钮（直接显示，不显示使用/下拉）。</summary>
     public Visibility FailedRetestVisibility { get; set; } = Visibility.Collapsed;
-    /// <summary>下拉展开后的重测按钮（占位在下拉按钮处）。</summary>
-    public Visibility ExpandedRetestVisibility { get; set; } = Visibility.Collapsed;
+    /// <summary>下拉菜单是否展开（点击 ▾ 后弹出菜单）。</summary>
+    public bool IsRetestMenuOpen { get; set; }
     public string RetestButtonText { get; set; } = "重测";
     public bool IsRetestEnabled { get; set; } = true;
     /// <summary>是否已进入重测插队队列（同一节点只入队一次）。</summary>
@@ -73,19 +73,19 @@ public sealed class NodeResult : System.ComponentModel.INotifyPropertyChanged
         UseVisibility = Visibility.Collapsed;
         DropdownVisibility = Visibility.Collapsed;
         FailedRetestVisibility = Visibility.Collapsed;
-        ExpandedRetestVisibility = Visibility.Collapsed;
+        IsRetestMenuOpen = false;
         NotifyActions();
     }
 
     /// <summary>检测成功：显示「使用」+ 下拉按钮。</summary>
-    public void ShowSuccess(bool openRetestMenu = false)
+    public void ShowSuccess()
     {
         Ok = true;
         ErrorOnly = false;
         UseVisibility = Visibility.Visible;
-        DropdownVisibility = openRetestMenu ? Visibility.Collapsed : Visibility.Visible;
+        DropdownVisibility = Visibility.Visible;
         FailedRetestVisibility = Visibility.Collapsed;
-        ExpandedRetestVisibility = openRetestMenu ? Visibility.Visible : Visibility.Collapsed;
+        IsRetestMenuOpen = false;
         NotifyActions();
     }
 
@@ -97,17 +97,23 @@ public sealed class NodeResult : System.ComponentModel.INotifyPropertyChanged
         UseVisibility = Visibility.Collapsed;
         DropdownVisibility = Visibility.Collapsed;
         FailedRetestVisibility = Visibility.Visible;
-        ExpandedRetestVisibility = Visibility.Collapsed;
+        IsRetestMenuOpen = false;
         NotifyActions();
     }
 
-    /// <summary>点击下拉按钮：在使用旁的「▼」与「重测」之间切换。</summary>
+    /// <summary>点击下拉按钮：切换弹出菜单。</summary>
     public void ToggleRetestMenu()
     {
         if (UseVisibility != Visibility.Visible) return;
-        bool open = ExpandedRetestVisibility != Visibility.Visible;
-        DropdownVisibility = open ? Visibility.Collapsed : Visibility.Visible;
-        ExpandedRetestVisibility = open ? Visibility.Visible : Visibility.Collapsed;
+        IsRetestMenuOpen = !IsRetestMenuOpen;
+        NotifyActions();
+    }
+
+    /// <summary>关闭下拉菜单（选中菜单项 / 入队后调用）。</summary>
+    public void CloseRetestMenu()
+    {
+        if (!IsRetestMenuOpen) return;
+        IsRetestMenuOpen = false;
         NotifyActions();
     }
 
@@ -123,7 +129,7 @@ public sealed class NodeResult : System.ComponentModel.INotifyPropertyChanged
     private void NotifyActions()
     {
         foreach (var p in new[] { "UseVisibility", "DropdownVisibility", "FailedRetestVisibility",
-                                  "ExpandedRetestVisibility", "RetestButtonText",
+                                  "IsRetestMenuOpen", "RetestButtonText",
                                   "IsRetestEnabled", "IsRetestQueued", "RetestVisibility" })
             Raise(p);
     }
@@ -135,7 +141,7 @@ public sealed class NodeResult : System.ComponentModel.INotifyPropertyChanged
         foreach (var p in new[] { "RankText", "DelayText", "SpeedText", "StatusText",
                                   "StatusBg", "StatusFg", "SelectionBar",
                                   "UseVisibility", "DropdownVisibility",
-                                  "FailedRetestVisibility", "ExpandedRetestVisibility",
+                                  "FailedRetestVisibility", "IsRetestMenuOpen",
                                   "RetestButtonText", "IsRetestEnabled", "IsRetestQueued",
                                   "UseButtonText", "IsUseEnabled", "IsCurrent" })
             Raise(p);
